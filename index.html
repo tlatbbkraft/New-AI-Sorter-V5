@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Sorter</title>
+</head>
+<body>
+    <h1>AI Sorter</h1>
+
+    <!-- Buttons -->
+    <button onclick="connectArduino()">Connect Arduino</button>
+    <button onclick="init()">Start AI</button>
+
+    <!-- Webcam Display -->
+    <div id="webcam-container"></div>
+
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+    <script>
+        let model, webcam;
+        let writer;
+
+        let lastCommand = "";
+        let lastTime = 0;
+
+        let isModelReady = false;
+        let busy = false; // 🔥 prevents repeated triggering
+
+        // =========================
+        // INIT
+        // =========================
+        async function init() {
+
+            console.log("INIT START");
+
+            const URL = "https://teachablemachine.withgoogle.com/models/ZeZolkQAJ/";
+
+            try {
+                model = await tmImage.load(
+                    URL + "model.json",
+                    URL + "metadata.json"
+                );
+
+                webcam = new tmImage.Webcam(200, 200, true);
+
+                await webcam.setup();
+                await webcam.play();
+
+                document.getElementById("webcam-container").appendChild(webcam.canvas);
+
+                webcam.update();
+
+                isModelReady = true;
+
+                console.log("MODEL READY");
+
+                window.requestAnimationFrame(loop);
+
+            } catch (error) {
+                console.error("INIT ERROR:", error);
+            }
+        }
+
+        // =========================
+        // LOOP
+        // =========================
+        async function loop() {
+
+            if (!isModelReady || !webcam || !webcam.canvas) {
+                window.requestAnimationFrame(loop);
+                return;
+            }
+
+            webcam.update();
+
+            await predict();
+
+            window.requestAnimationFrame(loop);
+        }
+
+        // =========================
+        // PREDICT (FIXED)
+        // =========================
+        async function predict() {
+
+            if (!model || !webcam || !webcam.canvas || busy) return;
+
+            const prediction = await model.predict(webcam.canvas);
+
+            let bestClass = "";
+            let bestProb = 0;
+
+            for (let i = 0; i < prediction.length; i++) {
+                if (prediction[i].probability > bestProb) {
+                    bestProb = prediction[i].probability;
+                    bestClass = prediction[i].className;
+                }
+            }
+
+            console.log(bestClass, bestProb); // DEBUG
+
+            if (bestProb > 0.9) {
+
+                busy = true; // 🔥 lock system
+
+                if (bestClass === "Chocolate Chip") {
+                    sendToArduino("L");
+                }
+
+                else if (bestClass === "Peanut Butter Chips") {
+                    sendToArduino("R");
+                }
+
+                // return to center after movement
+                setTimeout(() => {
+                    sendToArduino("C");
+                    busy = false; // 🔥 unlock system
+                }, 800);
+            }
+        }
+
+        // =========================
+        // CONNECT ARDUINO
+        // =========================
+        async function connectArduino() {
+            try {
+                const port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 9600 });
+                writer = port.writable.getWriter();
+                console.log("Arduino connected");
+            } catch (error) {
+                console.error("Connection failed:", error);
+            }
+        }
+
+        // =========================
+        // SEND COMMAND
+        // =========================
+        function sendToArduino(command) {
+
+            const now = Date.now();
+
+            if (!writer) return;
+
+            if (command !== lastCommand && now - lastTime > 300) {
+
+                const data = new TextEncoder().encode(command + "\n");
+                writer.write(data);
+
+                console.log("Sent:", command);
+
+                lastCommand = command;
+                lastTime = now;
+            }
+        }
+    </script>
+</body>
+</html>
